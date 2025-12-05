@@ -1,10 +1,3 @@
-# gen_reward_dataset.py
-"""
-Generate a reward dataset from a trained nanoGPT model.
-
-Each line in reward_dataset.jsonl looks like:
-  {"text": "<sampled text>", "reward": <num_words_starting_with_v>}
-"""
 
 import os
 import json
@@ -19,7 +12,7 @@ from rl_reward import num_starting_with_v
 
 out_dir = "out"
 init_from = "resume" 
-start = "\n"  # samples start like this in sample.py
+start = "\n"
 num_samples = 2000
 max_new_tokens = 100 
 temperature = 1.0
@@ -40,11 +33,7 @@ if torch.cuda.is_available():
 torch.backends.cuda.matmul.allow_tf32 = True
 torch.backends.cudnn.allow_tf32 = True
 device_type = "cuda" if "cuda" in device else "cpu"
-ptdtype = {
-    "float32": torch.float32,
-    "bfloat16": torch.bfloat16,
-    "float16": torch.float16,
-}[dtype]
+ptdtype = {"float32": torch.float32,"bfloat16": torch.bfloat16,"float16": torch.float16,}[dtype]
 ctx = nullcontext() if device_type == "cpu" else torch.amp.autocast(
     device_type=device_type, dtype=ptdtype
 )
