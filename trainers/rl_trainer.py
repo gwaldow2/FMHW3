@@ -5,6 +5,7 @@ from torch.distributed import destroy_process_group
 import time, os
 from model import RLHF
 from trainers.trainer import Trainer
+import wandb
 
 # TODO: this works but is currently crude and incomplete, critic implementation plus PPO are obvious next steps
 class PolicyGradientTrainer(Trainer):
@@ -62,6 +63,14 @@ class PolicyGradientTrainer(Trainer):
         # actor_optimizer = torch.optim.AdamW(model.model.policy_head.parameters(), lr=1e-2)
         actor_optimizer = torch.optim.AdamW(model.parameters(), lr=1e-3)
 
+        # wandb
+        if self.wandb_log and self.master_process:
+            wandb.init(project=self.wandb_project, name=self.wandb_run_name, config=self.config)
+
+        rl_out_dir = "out-rl"
+        if self.master_process:
+            os.makedirs(rl_out_dir, exist_ok=True)
+
         last_time = time.time()
         rews_all = []
         max_iters = 100000
@@ -73,15 +82,35 @@ class PolicyGradientTrainer(Trainer):
                 X, self.block_size, self.device, self.block_size, reward_model=reward_model, hard_code_reward=self.config['hard_code_reward'])
 
             # minus KL divergence
-            rets = advantages * log_probs.squeeze() #- 1*(log_probs-log_probs_reference) #- 0.05*log_probs
+            rets = advantages * log_probs.squeeze() - 0.05 * (log_probs - log_probs_reference)
             actor_loss = -rets.sum()
             actor_optimizer.zero_grad(set_to_none=True)
             actor_loss.backward()
             actor_optimizer.step()
 
-            torch.mean(rewards)
+            reward_mean = rewards.mean().detach()
+            rews_all.append(reward_mean.cpu().numpy())
 
-            rews_all.append(rewards.mean().detach().cpu().numpy())
+            # wandb log
+            if self.wandb_log and self.master_process:
+                wandb.log({
+                    "iter": iter,
+                    "rl/actor_loss": actor_loss.item(),
+                    "rl/mean_reward": reward_mean.item(),
+                })
+
+            # chpkt
+            if (iter + 1) % 500 == 0 and self.master_process:
+                ckpt = {
+                    "model": model.state_dict(),
+                    "optimizer": actor_optimizer.state_dict(),
+                    "iter": iter,
+                    "config": self.config,
+                    "model_args": self.model_args,
+                }
+                ckpt_path = os.path.join(rl_out_dir, f"ckpt_{iter+1:06d}.pt")
+                print(f"[PolicyGradientTrainer] Saving RL checkpoint to {ckpt_path}")
+                torch.save(ckpt, ckpt_path)
 
             if iter % 1000 == 0:
                 t1 = time.time()
@@ -92,7 +121,7 @@ class PolicyGradientTrainer(Trainer):
                 current_time = time.time()
                 # print(current_time - last_time)
                 last_time = current_time
-                text = model.generate(X, self.block_size, self.device, self.block_size, reward_model=reward_model)[0]
+                text = model.generate(X, self.block_size, self.device, self.block_size,reward_model=reward_model)[0]
                 for i in range(1):
                     text_i = text[i,:]
                     # print(reward(text_i))
@@ -115,31 +144,29 @@ class GumbelTrainer(Trainer):
 
         ctx, meta_vocab_size = self.setup()
 
-        # model init
+        # wtf
+        self.init_from = 'resume'
+        print(f"[GumbelTrainer] Forcing init_from=resume, loading LM from {self.out_dir}")
         model = self.init_model()
 
         rl_model = RLHF(model, self.mode, discrete_reward=self.config['discrete_reward'])
 
-
-        # The current approach is to use a separate reward model because otherwise optimisation of the reward model changes upstream parameters impacting performance of the multihead
-        # I therefore load the language model from 'out_dir' and the reward model from 'out_dir_multihead'
-
-        if self.config['init_multihead_from'] == 'scratch':
-            print("initializing multihead from scratch")
-        else:
-            if self.config['init_multihead_from'] == 'resume':
-                print(f"Resuming training from {self.config['out_dir']}")
-                # resume training from a checkpoint.
-                ckpt_path = os.path.join(self.config['out_dir'], 'ckpt.pt')
-                checkpoint = torch.load(ckpt_path, map_location=self.device)      
-                state_dict = checkpoint['model']
-                # fix the keys of the state dictionary :(
-                # honestly no idea how checkpoints sometimes get this prefix, have to debug more
-                unwanted_prefix = '_orig_mod.'
-                for k,v in list(state_dict.items()):
-                    if k.startswith(unwanted_prefix):
-                        state_dict[k[len(unwanted_prefix):]] = state_dict.pop(k)
-                model.load_state_dict(state_dict)
+        # if self.config['init_multihead_from'] == 'scratch':
+        #     print("initializing multihead from scratch")
+        # else:
+        #     if self.config['init_multihead_from'] == 'resume':
+        #         print(f"Resuming training from {self.config['out_dir']}")
+        #         # resume training from a checkpoint.
+        #         ckpt_path = os.path.join(self.config['out_dir'], 'ckpt.pt')
+        #         checkpoint = torch.load(ckpt_path, map_location=self.device)      
+        #         state_dict = checkpoint['model']
+        #         # fix the keys of the state dictionary :(
+        #         # honestly no idea how checkpoints sometimes get this prefix, have to debug more
+        #         unwanted_prefix = '_orig_mod.'
+        #         for k,v in list(state_dict.items()):
+        #             if k.startswith(unwanted_prefix):
+        #                 state_dict[k[len(unwanted_prefix):]] = state_dict.pop(k)
+        #         model.load_state_dict(state_dict)
 
         separate_reward_model = True     
         if separate_reward_model:
@@ -149,8 +176,9 @@ class GumbelTrainer(Trainer):
 
             print(f"Resuming reward model from {self.config['out_dir_multihead']}")
 
-            reward_model = RLHF(reward_model, self.mode, discrete_reward=self.config['discrete_reward'])
-            # resume training from a checkpoint.
+            reward_model = RLHF(reward_model, 'reward', discrete_reward=self.config['discrete_reward'])
+
+            # resume training from checkpoint.
             ckpt_path = os.path.join(self.config['out_dir_multihead'], 'ckpt.pt')
             checkpoint = torch.load(ckpt_path, map_location=self.device)      
             state_dict = checkpoint['model']
@@ -166,10 +194,18 @@ class GumbelTrainer(Trainer):
         rl_model.to(self.device)
         reward_model.to(self.device)
 
-        gumbel_optimizer = torch.optim.AdamW(rl_model.parameters(), lr=1e-3)
+        gumbel_optimizer = torch.optim.AdamW(rl_model.model.policy_head.parameters(), lr=1e-3)
 
         # initialize a GradScaler. If enabled=False scaler is a no-op
-        scaler = torch.cuda.amp.GradScaler(enabled=(self.dtype == 'float16'))
+        scaler = torch.cuda.amp.GradScaler(enabled=False)
+
+        # wandb
+        if self.wandb_log and self.master_process:
+            wandb.init(project=self.wandb_project, name=self.wandb_run_name, config=self.config)
+
+        rl_out_dir = "out-rl"
+        if self.master_process:
+            os.makedirs(rl_out_dir, exist_ok=True)
 
         last_time = time.time()
         rews_all = []
@@ -177,7 +213,8 @@ class GumbelTrainer(Trainer):
         
         X, Y = self.get_batch('train') # fetch the very first batch
 
-        X = torch.zeros((X.shape[0], 1), dtype=torch.long).to(self.device) # for now there is no prompt
+        X = X[:, :1].to(self.device)  # prompt from first training token of the sample
+
 
         t0  = time.time()
         for iter in range(max_iters):
@@ -193,9 +230,7 @@ class GumbelTrainer(Trainer):
                     states, rewards = rl_model.generate_gumbel(X, self.config['episode_length'], self.device, self.block_size, reward_model=reward_model)
                     mean_reward = rewards.mean()
                     loss = -mean_reward
-                    # # immediately async prefetch next batch while model is doing the forward pass on the GPU
-                    # X, Y = self.get_batch('train')
-                    # backward pass, with gradient scaling if training in fp16
+                    # backward pass (no real scaling since enabled=False)
                     scaler.scale(loss).backward()
 
             # clip the gradient
@@ -209,6 +244,27 @@ class GumbelTrainer(Trainer):
             gumbel_optimizer.zero_grad(set_to_none=True)
 
             rews_all.append(mean_reward.detach().cpu().numpy())
+
+            # wandb
+            if self.wandb_log and self.master_process:
+                wandb.log({
+                    "iter": iter,
+                    "rl/loss": loss.item(),
+                    "rl/mean_reward": mean_reward.item(),
+                })
+
+            if (iter + 1) % 500 == 0 and self.master_process:
+                ckpt = {
+                    "model": rl_model.state_dict(),
+                    "optimizer": gumbel_optimizer.state_dict(),
+                    "iter": iter,
+                    "config": self.config,
+                    "model_args": self.model_args,
+                }
+                ckpt_path = os.path.join(rl_out_dir, f"ckpt_{iter+1:06d}.pt")
+                print(f"[GumbelTrainer] Saving RL checkpoint to {ckpt_path}")
+                torch.save(ckpt, ckpt_path)
+
             eval_interval = self.config['eval_interval']
             if iter % eval_interval == 0:
                 t1 = time.time()

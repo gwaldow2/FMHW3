@@ -11,6 +11,7 @@ from trainers.trainer import Trainer
 class RewardModelTrainer(Trainer):
     def __init__(self, config, train_data, val_data, collate_fn):
         super().__init__(config)
+        self.lr = config["learning_rate"]
         import tiktoken
         self.enc = tiktoken.get_encoding("gpt2")
         self.mode = 'reward'
@@ -139,10 +140,8 @@ class RewardModelTrainer(Trainer):
             if self.iter_num == 0 and self.eval_only:
                 break
             
-            # sample a batch of data
+            # sample&eval
             chosen, rejected = self.get_batch('train')
-
-            # evaluate the loss
             reward_chosen  = model(chosen)
             reward_rejected = model(rejected)
             loss = -torch.log(torch.sigmoid(reward_chosen - reward_rejected)).mean()
@@ -192,8 +191,11 @@ class ProbRewardModelTrainer(Trainer):
         return x, y
     
     def reward(self, sequence, t='and'):
-        if t in self.enc.decode(sequence.tolist()):
-            # print('hello')
+        import re
+        text = self.enc.decode(sequence.tolist())
+        words = re.findall(r"[A-Za-z]+", text)
+        count_v = sum(1 for w in words if w.lower().startswith("v"))
+        if count_v > 0:
             return torch.tensor([0.0,1.0])
         else:
             return torch.tensor([1.0, 0.0])

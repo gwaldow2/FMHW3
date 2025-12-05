@@ -328,6 +328,10 @@ class GPT(nn.Module):
         """ estimate model flops utilization (MFU) in units of A100 bfloat16 peak FLOPS """
         # first estimate the number of flops we do per iteration.
         # see PaLM paper Appendix B as ref: https://arxiv.org/abs/2204.02311
+        # wtf bruh
+        if dt <= 0:
+            return 0.0
+        
         N = self.get_num_params()
         cfg = self.config
         L, H, Q, T = cfg.n_layer, cfg.n_head, cfg.n_embd//cfg.n_head, cfg.block_size
@@ -380,9 +384,9 @@ class RLHF(nn.Module):
         self.mode = mode
         self.discrete_reward = discrete_reward
         if discrete_reward:
-            model.reward_head = nn.Linear(model.lm_head.in_features, 2, bias=False)
+            model.reward_head = nn.Linear(self.n_embd, 2, bias=False)
         else:
-            model.reward_head = nn.Linear(self.n_embd*self.block_size, 1, bias=False)
+            model.reward_head = nn.Linear(self.n_embd, 1, bias=False)
     
     def forward_reward(self, idx, targets=None):
         device = idx.device

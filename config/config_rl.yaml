@@ -1,5 +1,5 @@
 algorithm:
-  method: gumbel # pg or gumbel
+  method: pg 
   hard_code_reward: False # use a learned reward model or hard code reward (latter does not work with Gumbel)
   separate_reward_model: True # when using a reward model, instantiate it separately rather than share params with LM
   discrete_reward: True # reward output is 0 or 1 sample if True, otherwise reward is continuous
@@ -9,13 +9,14 @@ IO:
   eval_interval: 100
   log_interval: 1
   eval_iters: 200
-  eval_only: False # if True, script exits right after the first eval
-  always_save_checkpoint: True # if True, always save a checkpoint after each eval
-  init_from: scratch # 'scratch' or 'resume' or 'gpt2*'
-  init_multihead_from: scratch
-  out_dir_multihead: out_reward # used if restoring multihead
+  eval_only: False
+  always_save_checkpoint: True
+  init_from: resume
+  init_multihead_from: resume 
+  out_dir_multihead: out_reward
+
 wandb:
-  wandb_log: False # disabled by default
+  wandb_log: True # disabled by default
   wandb_project: rlhf # 'gpt2'
   wandb_run_name: gpt2 # 'run' + str(time.time())
 data:
@@ -31,7 +32,7 @@ model:
   bias: False # do we use bias inside LayerNorm and Linear layers?
 optimizer: # adamw
   learning_rate: 6.0e-4 # max learning rate
-  max_iters: 600000 # total number of training iterations
+  max_iters: 1000 # total number of training iterations
   weight_decay: 1.0e-2
   beta1: 0.9
   beta2: 0.95

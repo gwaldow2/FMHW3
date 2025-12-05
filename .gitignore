@@ -1,0 +1,69 @@
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+*.pdb
+*.so
+*.dll
+
+# Virtual environments
+venv/
+.env/
+.venv/
+env/
+ENV/
+
+# Jupyter notebooks checkpoints
+.ipynb_checkpoints/
+
+# Compiled / build artifacts
+build/
+dist/
+*.egg-info/
+
+# Logs
+*.log
+logs/
+wandb/
+tensorboard/
+tb_logs/
+
+# Cache directories
+.cache/
+.mypy_cache/
+.pytest_cache/
+.dmypy.json
+
+# Data files (optional — include if datasets are local and shouldn't be versioned)
+data/
+datasets/
+*.csv
+*.tsv
+*.h5
+*.npy
+*.npz
+*.pt
+*.pth
+*.ckpt
+*.pickle
+*.pkl
+
+# Model output
+models/
+checkpoints/
+outputs/
+
+# VSCode / PyCharm
+.vscode/
+.idea/
+
+# Environment files created by tools
+*.env
+.env.*
+*.ini
+*.cfg
+
+# OS
+.DS_Store
+Thumbs.db
